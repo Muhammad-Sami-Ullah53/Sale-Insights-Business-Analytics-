@@ -1,0 +1,616 @@
+const $ = s => document.querySelector(s),
+    $$ = s => [...document.querySelectorAll(s)],
+    money = n => 'Rs. ' + Number(n || 0).toLocaleString('en-PK', {
+        maximumFractionDigits: 2
+    }),
+    esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    } [c]));
+let lookups = {},
+    page = 'dashboard',
+    rows = [],
+    chartSales, chartCats, reportRows = [];
+const configs = {
+    products: {
+        title: 'Products',
+        endpoint: 'products',
+        cols: ['ProductID', 'ProductName', 'CategoryName', 'Supplier', 'UnitPrice', 'CostPrice', 'StockQuantity', 'ReorderLevel'],
+        fields: [
+            ['ProductName', 'Product name'],
+            ['CategoryID', 'Category', 'categories'],
+            ['SupplierID', 'Supplier', 'suppliers'],
+            ['UnitPrice', 'Selling price', 'number'],
+            ['CostPrice', 'Cost price', 'number'],
+            ['StockQuantity', 'Opening stock', 'number'],
+            ['SKU', 'SKU'],
+            ['ReorderLevel', 'Reorder level', 'number']
+        ]
+    },
+    customers: {
+        title: 'Customers',
+        endpoint: 'customers',
+        cols: ['CustomerID', 'FirstName', 'LastName', 'Phone', 'Email', 'City', 'RegistrationDate'],
+        fields: [
+            ['FirstName', 'First name'],
+            ['LastName', 'Last name'],
+            ['Gender', 'Gender'],
+            ['Phone', 'Phone'],
+            ['Email', 'Email', 'email'],
+            ['City', 'City'],
+            ['RegistrationDate', 'Registered', 'date']
+        ]
+    },
+    employees: {
+        title: 'Employees',
+        endpoint: 'employees',
+        cols: ['EmployeeID', 'FirstName', 'LastName', 'JobTitle', 'Phone', 'Email', 'Salary'],
+        fields: [
+            ['FirstName', 'First name'],
+            ['LastName', 'Last name'],
+            ['Email', 'Email', 'email'],
+            ['Phone', 'Phone'],
+            ['JobTitle', 'Job title'],
+            ['HireDate', 'Hire date', 'date'],
+            ['Salary', 'Salary', 'number']
+        ]
+    },
+    suppliers: {
+        title: 'Suppliers',
+        endpoint: 'suppliers',
+        cols: ['SupplierID', 'CompanyName', 'ContactPerson', 'Phone', 'Email', 'City'],
+        fields: [
+            ['CompanyName', 'Company'],
+            ['ContactPerson', 'Contact'],
+            ['Phone', 'Phone'],
+            ['Email', 'Email', 'email'],
+            ['City', 'City'],
+            ['Address', 'Address']
+        ]
+    },
+    categories: {
+        title: 'Categories',
+        endpoint: 'categories',
+        cols: ['CategoryID', 'CategoryName', 'Description'],
+        fields: [
+            ['CategoryName', 'Name'],
+            ['Description', 'Description']
+        ]
+    },
+    shippers: {
+        title: 'Shippers',
+        endpoint: 'shippers',
+        cols: ['ShipperID', 'CompanyName', 'Phone', 'Email'],
+        fields: [
+            ['CompanyName', 'Company'],
+            ['Phone', 'Phone'],
+            ['Email', 'Email', 'email']
+        ]
+    },
+    orders: {
+        title: 'Orders',
+        endpoint: 'orders',
+        cols: ['OrderID', 'CustomerName', 'EmployeeName', 'OrderDate', 'LineCount', 'Total', 'OrderStatus'],
+        fields: []
+    },
+    inventory: {
+        title: 'Inventory',
+        endpoint: 'inventory',
+        cols: ['ProductID', 'ProductName', 'CategoryName', 'Supplier', 'StockQuantity', 'ReorderLevel', 'UnitPrice'],
+        fields: []
+    },
+    payments: {
+        title: 'Payments',
+        endpoint: 'payments',
+        cols: ['PaymentID', 'OrderID', 'MethodName', 'Amount', 'PaymentDate', 'PaymentStatus'],
+        fields: []
+    },
+    purchases: {
+        title: 'Purchases',
+        endpoint: 'purchases',
+        cols: ['PurchaseOrderID', 'Supplier', 'EmployeeName', 'PurchaseDate', 'ExpectedDate', 'PurchaseStatus'],
+        fields: []
+    },
+    expenses: {
+        title: 'Expenses',
+        endpoint: 'expenses',
+        cols: ['ExpenseID', 'CategoryName', 'ExpenseDate', 'Amount', 'PaymentStatus', 'VendorName', 'Description'],
+        fields: []
+    },
+    returns: {
+        title: 'Returns',
+        endpoint: 'returns',
+        cols: ['ReturnID', 'OrderID', 'CustomerName', 'ReturnDate', 'ReturnStatus', 'Resolution', 'RefundAmount'],
+        fields: []
+    },
+    targets: {
+        title: 'Sales targets',
+        endpoint: 'targets',
+        cols: ['SalesTargetID', 'EmployeeName', 'TargetMonth', 'TargetAmount', 'AchievedAmount'],
+        fields: []
+    },
+    interactions: {
+        title: 'Customer interactions',
+        endpoint: 'interactions',
+        cols: ['InteractionID', 'CustomerName', 'EmployeeName', 'InteractionType', 'InteractionDate', 'Subject', 'FollowUpDate', 'InteractionStatus'],
+        fields: []
+    }
+};
+async function api(url, opt = {}) {
+    const r = await fetch(url, {
+        ...opt,
+        headers: {
+            'Content-Type': 'application/json',
+            ...(opt.headers || {})
+        }
+    });
+    let d = {};
+    try {
+        d = await r.json()
+    } catch {}
+    if (!r.ok) throw Error(d.error || 'Request failed');
+    return d
+}
+
+function toast(m) {
+    const t = $('#toast');
+    t.textContent = m;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2500)
+}
+
+function alert(m) {
+    $('#alert').textContent = m;
+    $('#alert').classList.add('show');
+    setTimeout(() => $('#alert').classList.remove('show'), 5000)
+}
+async function checkLogin() {
+    const d = await api('/api/auth/me');
+    if (d.authenticated) {
+        $('#login').classList.add('hidden');
+        $('#app').classList.remove('hidden');
+        $('#adminName').textContent = d.admin.name;
+        await initApp()
+    } else {
+        $('#login').classList.remove('hidden');
+        $('#app').classList.add('hidden')
+    }
+}
+$('#loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('#loginError').textContent = '';
+    try {
+        await api('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify(Object.fromEntries(new FormData(e.target)))
+        });
+        await checkLogin()
+    } catch (err) {
+        $('#loginError').textContent = err.message
+    }
+});
+$('#logout').onclick = async () => {
+    await api('/api/auth/logout', {
+        method: 'POST'
+    });
+    location.reload()
+};
+async function initApp() {
+    await loadLookups();
+    const now = new Date(),
+        iso = d => d.toISOString().slice(0, 10);
+    $('#dashFrom').value = '2000-01-01';
+    $('#dashTo').value = iso(now);
+    $('#reportFrom').value = '2000-01-01';
+    $('#reportTo').value = iso(now);
+    $('#historyFrom').value = iso(new Date(now.getTime() - 30 * 86400000));
+    $('#historyTo').value = iso(now);
+    await dashboard()
+}
+async function loadLookups() {
+    lookups = await api('/api/lookups')
+}
+
+function dateParams(prefix) {
+    return `?from=${encodeURIComponent($('#'+prefix+'From').value)}&to=${encodeURIComponent($('#'+prefix+'To').value)}`
+}
+async function dashboard() {
+    try {
+        const d = await api('/api/dashboard' + dateParams('dash'));
+        $('#revenue').textContent = money(d.totals.revenue);
+        $('#ordersCount').textContent = d.totals.orders;
+        $('#customersCount').textContent = d.totals.customers;
+        $('#productsCount').textContent = d.totals.products;
+        $('#profit').textContent = money(d.profit);
+        $('#pending').textContent = d.totals.pending;
+        if (chartSales) chartSales.destroy();
+        chartSales = new Chart($('#salesChart'), {
+            type: 'line',
+            data: {
+                labels: d.monthly.map(x => x.month),
+                datasets: [{
+                    label: 'Revenue',
+                    data: d.monthly.map(x => x.revenue),
+                    borderColor: '#ff812d',
+                    backgroundColor: 'rgba(255,129,45,.12)',
+                    fill: true,
+                    tension: .35
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+        });
+        if (chartCats) chartCats.destroy();
+        chartCats = new Chart($('#categoryChart'), {
+            type: 'doughnut',
+            data: {
+                labels: d.categories.map(x => x.name),
+                datasets: [{
+                    data: d.categories.map(x => x.value)
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false
+            }
+        });
+        $('#recentOrders').innerHTML = d.recentOrders.map(o => `<tr><td>#${o.OrderID}</td><td>${esc(o.CustomerName)}</td><td>${o.OrderDate}</td><td>${esc(o.OrderStatus)}</td><td>${money(o.Total)}</td><td><button class="mini" data-invoice="${o.OrderID}">PDF</button></td></tr>`).join('') || '<tr><td colspan="6">No orders yet</td></tr>';
+        $('#lowStock').innerHTML = d.lowStock.map(x => `<div class="stock"><b>${esc(x.ProductName)}</b><span>${x.StockQuantity} / threshold ${x.ReorderLevel}</span></div>`).join('') || 'No alerts';
+        $('#topProducts').innerHTML = d.topProducts.map(x => `<div class="stock"><b>${esc(x.name)}</b><span>${x.units} units sold</span></div>`).join('')
+    } catch (e) {
+        alert(e.message)
+    }
+}
+$('#applyDash').onclick = dashboard;
+$('#refresh').onclick = () => page === 'dashboard' ? dashboard() : loadModule(page);
+$$('.nav').forEach(b => b.onclick = () => navigate(b.dataset.page));
+
+function navigate(p) {
+    page = p;
+    $$('.nav').forEach(x => x.classList.toggle('active', x.dataset.page === p));
+    $('#crumb').textContent = 'WORKSPACE / ' + p.toUpperCase();
+    $('#pageTitle').textContent = p === 'dashboard' ? 'Business overview' : configs[p]?.title || p;
+    ['dashboardPage', 'modulePage', 'reportsPage', 'activityPage'].forEach(x => $('#' + x).classList.add('hidden'));
+    if (p === 'dashboard') {
+        $('#dashboardPage').classList.remove('hidden');
+        dashboard()
+    } else if (p === 'reports') {
+        $('#reportsPage').classList.remove('hidden');
+        loadReport()
+    } else if (p === 'activity') {
+        $('#activityPage').classList.remove('hidden');
+        loadActivity()
+    } else {
+        $('#modulePage').classList.remove('hidden');
+        loadModule(p)
+    }
+}
+async function loadModule(p) {
+    page = p;
+    const c = configs[p];
+    if (!c) return;
+    $('#moduleTitle').textContent = c.title;
+    $('#moduleSubtitle').textContent = 'Manage records stored in your database.';
+    $('#addBtn').textContent = p === 'orders' ? 'Create order' : p === 'inventory' ? 'Adjust stock' : 'Add record';
+    $('#moduleSearch').value = '';
+    try {
+        if (p === 'orders') rows = await api('/api/orders');
+        else if (p === 'inventory') rows = await api('/api/inventory');
+        else rows = await api('/api/' + c.endpoint);
+        renderModule()
+    } catch (e) {
+        alert(e.message)
+    }
+}
+
+function renderModule() {
+    const c = configs[page];
+    $('#moduleHead').innerHTML = '<tr>' + c.cols.map(x => `<th>${esc(x)}</th>`).join('') + '<th>Actions</th></tr>';
+    let shown = rows.filter(r => JSON.stringify(r).toLowerCase().includes($('#moduleSearch').value.toLowerCase()));
+    $('#moduleBody').innerHTML = shown.map(r => '<tr>' + c.cols.map(col => {
+        let v = r[col];
+        if (['UnitPrice', 'CostPrice', 'Total', 'Amount', 'TargetAmount', 'AchievedAmount', 'RefundAmount', 'LineTotal'].includes(col)) v = money(v);
+        return `<td>${esc(v??'—')}</td>`
+    }).join('') + `<td>${page==='orders'?`<button class="mini" data-detail="${r.OrderID}">Details</button><button class="mini" data-invoice="${r.OrderID}">Invoice</button><select class="mini-select" data-status="${r.OrderID}">${['Pending','Processing','Shipped','Delivered','Cancelled'].map(s=>`<option ${s===r.OrderStatus?'selected':''}>${s}</option>`).join('')}</select>`:page==='inventory'?`<button class="mini" data-adjust="${r.ProductID}">Adjust</button>`:page==='purchases'?`<button class="mini" data-receive="${r.PurchaseOrderID}">Receive</button>`:page==='products'?`<button class="mini" data-edit="${r.ProductID}">Edit</button><button class="mini danger" data-delete="${r.ProductID}">Archive</button>`:'<span>—</span>'}</td></tr>`).join('') || `<tr><td colspan="${c.cols.length+1}">No records</td></tr>`;
+    $('#recordCount').textContent = `${shown.length} records`
+}
+$('#moduleSearch').oninput = renderModule;
+$('#moduleBody').addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    try {
+        if (b.dataset.detail) {
+            const d = await api('/api/orders/' + b.dataset.detail);
+            showOrder(d)
+        } else if (b.dataset.invoice) {
+            window.open('/api/orders/' + b.dataset.invoice + '/invoice', '_blank')
+        } else if (b.dataset.adjust) {
+            await openForm('inventory')
+        } else if (b.dataset.receive) {
+            await receivePurchase(b.dataset.receive)
+        } else if (b.dataset.edit) {
+            const r = rows.find(x => String(x.ProductID) === b.dataset.edit);
+            await openForm('products', r)
+        } else if (b.dataset.delete) {
+            if (confirm('Archive product?')) {
+                await api('/api/products/' + b.dataset.delete, {
+                    method: 'DELETE'
+                });
+                loadModule(page)
+            }
+        }
+    } catch (e) {
+        alert(e.message)
+    }
+});
+$('#moduleBody').addEventListener('change', async e => {
+    if (e.target.dataset.status) {
+        try {
+            await api('/api/orders/' + e.target.dataset.status + '/status', {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    status: e.target.value
+                })
+            });
+            toast('Order updated');
+            await loadModule('orders');
+            await dashboard()
+        } catch (err) {
+            alert(err.message)
+        }
+    }
+});
+
+function fieldHTML(name, label, type = 'text', val = '', opts) {
+    let input;
+    if (opts) {
+        input = `<select name="${name}" required><option value="">Select…</option>${opts.map(x=>`<option value="${x.value}" ${String(val)===String(x.value)?'selected':''}>${esc(x.label)}</option>`).join('')}</select>`
+    } else input = `<input name="${name}" type="${type}" value="${esc(val)}" ${['number'].includes(type)?'step="any"':''}>`;
+    return `<label>${esc(label)}${input}</label>`
+}
+
+function lookupOptions(k) {
+    return (lookups[k] || []).map(x => ({
+        value: x[k === 'categories' ? 'CategoryID' : k === 'suppliers' ? 'SupplierID' : k === 'employees' ? 'EmployeeID' : k === 'customers' ? 'CustomerID' : k === 'shippers' ? 'ShipperID' : k === 'paymentMethods' ? 'PaymentMethodID' : 'ExpenseCategoryID'],
+        label: x[k === 'categories' ? 'CategoryName' : k === 'suppliers' ? 'CompanyName' : k === 'employees' ? 'EmployeeName' : k === 'customers' ? 'CustomerName' : k === 'shippers' ? 'CompanyName' : k === 'paymentMethods' ? 'MethodName' : 'CategoryName']
+    }))
+}
+async function openForm(p, record = {}) {
+    let fields = configs[p]?.fields || [];
+    if (p === 'orders') {
+        await orderForm();
+        return
+    }
+    if (p === 'inventory') {
+        const opt = lookupOptions('products');
+        $('#modalFields').innerHTML = fieldHTML('ProductID', 'Product', null, '', opt) + fieldHTML('Quantity', 'Adjustment (+/-)', 'number') + fieldHTML('Notes', 'Reason');
+        $('#modalTitle').textContent = 'Adjust inventory';
+        $('#modal').classList.remove('hidden');
+        $('#modalForm').onsubmit = async e => {
+            e.preventDefault();
+            const b = Object.fromEntries(new FormData(e.target));
+            try {
+                await api('/api/inventory/adjust', {
+                    method: 'POST',
+                    body: JSON.stringify(b)
+                });
+                closeModal();
+                loadModule('inventory');
+                dashboard()
+            } catch (err) {
+                alert(err.message)
+            }
+        };
+        return
+    }
+    let html = fields.map(([name, label, type, required]) => {
+        if (type === 'categories' || type === 'suppliers') return fieldHTML(name, label, null, record[name] || '', lookupOptions(type));
+        return fieldHTML(name, label, type || 'text', record[name] || '')
+    }).join('');
+    $('#modalTitle').textContent = (record.ProductID ? 'Edit ' : 'Add ') + configs[p].title;
+    $('#modalFields').innerHTML = html;
+    $('#modal').classList.remove('hidden');
+    $('#modalForm').onsubmit = async e => {
+        e.preventDefault();
+        const b = Object.fromEntries(new FormData(e.target));
+        try {
+            await api('/api/' + configs[p].endpoint + (record.ProductID ? '/' + record.ProductID : ''), {
+                method: record.ProductID ? 'PUT' : 'POST',
+                body: JSON.stringify(b)
+            });
+            closeModal();
+            loadLookups();
+            loadModule(p)
+        } catch (err) {
+            alert(err.message)
+        }
+    }
+}
+async function orderForm() {
+    await loadLookups();
+    const productOptions = lookupOptions('products');
+    $('#modalTitle').textContent = 'Create sales order';
+    $('#modalFields').innerHTML = fieldHTML('CustomerID', 'Customer', null, '', lookupOptions('customers')) + fieldHTML('EmployeeID', 'Employee', null, '', lookupOptions('employees')) + fieldHTML('ShipperID', 'Shipper', null, '', lookupOptions('shippers')) + fieldHTML('RequiredDate', 'Required date', 'date') + '<label>Products and quantities<textarea name="items" placeholder="ProductID:Quantity,ProductID:Quantity (e.g. 2:3,5:1)" required></textarea></label><label>Notes<input name="Notes"></label>';
+    $('#modal').classList.remove('hidden');
+    $('#modalForm').onsubmit = async e => {
+        e.preventDefault();
+        const b = Object.fromEntries(new FormData(e.target));
+        try {
+            const items = b.items.split(',').map(s => {
+                const [ProductID, Quantity] = s.trim().split(':').map(Number);
+                return {
+                    ProductID,
+                    Quantity
+                }
+            });
+            await api('/api/orders', {
+                method: 'POST',
+                body: JSON.stringify({
+                    ...b,
+                    CustomerID: Number(b.CustomerID),
+                    EmployeeID: Number(b.EmployeeID),
+                    ShipperID: Number(b.ShipperID),
+                    items
+                })
+            });
+            closeModal();
+            await loadModule('orders');
+            await dashboard()
+        } catch (err) {
+            alert(err.message)
+        }
+    }
+}
+async function openModuleSpecific(p) {
+    await loadLookups();
+    const f = [];
+    if (p === 'payments') {
+        f.push(['OrderID', 'Order ID', 'number'], ['PaymentMethodID', 'Payment method', null, 'paymentMethods'], ['Amount', 'Amount', 'number'], ['PaymentStatus', 'Status', null, ['Paid', 'Partial', 'Refunded', 'Failed']], ['TransactionReference', 'Reference']);
+    } else if (p === 'purchases') {
+        f.push(['SupplierID', 'Supplier', null, 'suppliers'], ['EmployeeID', 'Employee', null, 'employees'], ['ExpectedDate', 'Expected date', 'date'], ['items', 'ProductID:Quantity:UnitCost (comma-separated)'], ['Notes', 'Notes']);
+    } else if (p === 'expenses') {
+        f.push(['ExpenseCategoryID', 'Category', null, 'expenseCategories'], ['EmployeeID', 'Employee', null, 'employees'], ['ExpenseDate', 'Date', 'date'], ['Amount', 'Amount', 'number'], ['PaymentStatus', 'Payment status', null, ['Paid', 'Unpaid']], ['VendorName', 'Vendor'], ['Description', 'Description']);
+    } else if (p === 'returns') {
+        f.push(['OrderID', 'Order ID', 'number'], ['CustomerID', 'Customer', null, 'customers'], ['EmployeeID', 'Employee', null, 'employees'], ['ReturnReason', 'Reason'], ['Resolution', 'Resolution', null, ['Refund', 'Exchange', 'StoreCredit']], ['items', 'Items: OrderDetailID:Quantity (comma-separated)']);
+    } else if (p === 'targets') {
+        f.push(['EmployeeID', 'Employee', null, 'employees'], ['TargetMonth', 'Month', 'date'], ['TargetAmount', 'Target amount', 'number']);
+    } else if (p === 'interactions') {
+        f.push(['CustomerID', 'Customer', null, 'customers'], ['EmployeeID', 'Employee', null, 'employees'], ['InteractionType', 'Type', null, ['Call', 'Email', 'Meeting', 'Visit', 'Other']], ['InteractionDate', 'Date/time', 'datetime-local'], ['Subject', 'Subject'], ['Description', 'Description'], ['FollowUpDate', 'Follow-up', 'date']);
+    }
+    $('#modalFields').innerHTML = f.map(([name, label, type, opt]) => fieldHTML(name, label, type || 'text', '', typeof opt === 'string' ? lookupOptions(opt) : Array.isArray(opt) ? opt.map(x => ({
+        value: x,
+        label: x
+    })) : undefined)).join('');
+    $('#modalTitle').textContent = 'Add ' + configs[p].title;
+    $('#modal').classList.remove('hidden');
+    $('#modalForm').onsubmit = async e => {
+        e.preventDefault();
+        const b = Object.fromEntries(new FormData(e.target));
+        try {
+            if (p === 'returns') b.items = b.items.split(',').map(x => {
+                const [OrderDetailID, Quantity] = x.trim().split(':').map(Number);
+                return {
+                    OrderDetailID,
+                    Quantity
+                }
+            });
+            if (p === 'purchases') b.items = b.items.split(',').map(x => {
+                const [ProductID, QuantityOrdered, UnitCost] = x.trim().split(':').map(Number);
+                return {
+                    ProductID,
+                    QuantityOrdered,
+                    UnitCost
+                }
+            });
+            await api('/api/' + configs[p].endpoint, {
+                method: 'POST',
+                body: JSON.stringify(b)
+            });
+            closeModal();
+            loadModule(p);
+            loadLookups()
+        } catch (err) {
+            alert(err.message)
+        }
+    }
+}
+$('#addBtn').onclick = async () => {
+    if (['payments', 'purchases', 'expenses', 'returns', 'targets', 'interactions'].includes(page)) openModuleSpecific(page);
+    else openForm(page)
+};
+
+function closeModal() {
+    $('#modal').classList.add('hidden')
+}
+$('#modalClose').onclick = $('#modalCancel').onclick = closeModal;
+async function receivePurchase(id) {
+    const lines = await api('/api/purchase-details/' + id);
+    const text = lines.map(x => `${x.PurchaseOrderDetailID} ${x.ProductName}: ${x.QuantityOrdered-x.QuantityReceived} pending`).join('\n');
+    const val = prompt('Enter received quantities as DetailID:Quantity comma-separated.\n' + text);
+    if (!val) return;
+    const items = val.split(',').map(x => {
+        const [PurchaseOrderDetailID, QuantityReceived] = x.trim().split(':').map(Number);
+        return {
+            PurchaseOrderDetailID,
+            QuantityReceived
+        }
+    });
+    await api('/api/purchases/' + id + '/receive', {
+        method: 'POST',
+        body: JSON.stringify({
+            items
+        })
+    });
+    toast('Received');
+    loadModule('purchases')
+}
+
+function showOrder(d) {
+    $('#modalTitle').textContent = 'Order #' + d.order.OrderID + ' details';
+    $('#modalFields').innerHTML = `<p><b>${esc(d.order.CustomerName)}</b> · ${d.order.OrderStatus}</p><table><thead><tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead><tbody>${d.items.map(x=>`<tr><td>${esc(x.ProductName)}</td><td>${x.Quantity}</td><td>${money(x.UnitPrice)}</td><td>${money(x.Quantity*x.UnitPrice)}</td></tr>`).join('')}</tbody></table><button type="button" class="primary" onclick="window.open('/api/orders/${d.order.OrderID}/invoice','_blank')">Download invoice</button><p>Payments: ${d.payments.map(x=>`${x.MethodName}: ${money(x.Amount)} (${x.PaymentStatus})`).join(', ')||'none'}</p>`;
+    $('#modal').classList.remove('hidden');
+    $('#modalForm').onsubmit = e => e.preventDefault()
+}
+
+function exportCSV(arr, name) {
+    if (!arr.length) return toast('Nothing to export');
+    const csv = [Object.keys(arr[0]).join(','), ...arr.map(x => Object.values(x).map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(','))].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {
+        type: 'text/csv'
+    }));
+    a.download = name;
+    a.click()
+};
+$('#exportBtn').onclick = () => exportCSV(rows, page + '.csv');
+async function loadReport() {
+    try {
+        reportRows = await api('/api/reports' + dateParams('report'));
+        $('#reportBody').innerHTML = reportRows.map(x => `<tr><td>#${x.OrderID}</td><td>${x.OrderDate}</td><td>${esc(x.CustomerName)}</td><td>${esc(x.ProductName)}</td><td>${x.Quantity}</td><td>${money(x.LineTotal)}</td><td>${money(x.Profit)}</td></tr>`).join('');
+        $('#reportRevenue').textContent = money(reportRows.reduce((s, x) => s + Number(x.LineTotal), 0));
+        $('#reportUnits').textContent = reportRows.reduce((s, x) => s + Number(x.Quantity), 0);
+        $('#reportTransactions').textContent = new Set(reportRows.map(x => x.OrderID)).size;
+        $('#reportProfit').textContent = money(reportRows.reduce((s, x) => s + Number(x.Profit), 0))
+    } catch (e) {
+        alert(e.message)
+    }
+}
+$('#loadReport').onclick = loadReport;
+$('#reportExport').onclick = () => exportCSV(reportRows, 'sales-report.csv');
+async function loadActivity() {
+    try {
+        const d = await api('/api/history');
+        $('#activityBody').innerHTML = d.activity.map(x => `<tr><td>${x.CreatedAt}</td><td>${esc(x.ActionType)}</td><td>${esc(x.EntityName)}</td><td>${x.EntityID??'—'}</td><td>${esc(x.Details||'')}</td></tr>`).join('');
+        $('#statusBody').innerHTML = d.status.map(x => `<tr><td>${x.ChangeDate}</td><td>#${x.OrderID}</td><td>${esc(x.PreviousStatus||'')}</td><td>${esc(x.NewStatus)}</td><td>${esc(x.Notes||'')}</td></tr>`).join('')
+    } catch (e) {
+        alert(e.message)
+    }
+}
+$('#refreshActivity').onclick = loadActivity;
+$('#deleteHistory').onclick = async () => {
+    if (!confirm('Permanently delete selected history in this date range? This cannot be undone.')) return;
+    try {
+        const d = await api('/api/history', {
+            method: 'DELETE',
+            body: JSON.stringify({
+                from: $('#historyFrom').value,
+                to: $('#historyTo').value,
+                kind: $('#historyKind').value
+            })
+        });
+        toast(`Deleted ${d.activityDeleted+d.statusDeleted} history records`);
+        loadActivity()
+    } catch (e) {
+        alert(e.message)
+    }
+};
+$('#recentOrders').addEventListener('click', e => {
+    const b = e.target.closest('[data-invoice]');
+    if (b) window.open('/api/orders/' + b.dataset.invoice + '/invoice', '_blank')
+});
+checkLogin().catch(e => $('#loginError').textContent = e.message);

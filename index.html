@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Sales Insights & Business Analytics</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+    <div id="login" class="login-screen">
+        <form id="loginForm" class="login-card">
+            <div class="brand-mark">SI</div>
+            <p class="eyebrow">SALES INSIGHTS</p>
+            <h1>Welcome back</h1>
+            <p class="muted">Sign in to your business dashboard</p><label>Username<input name="username" required
+                    autocomplete="username"></label><label>Password<input name="password" type="password" required
+                    autocomplete="current-password"></label><button class="primary full">Sign in</button>
+            <div id="loginError" class="error"></div>
+        </form>
+    </div>
+    <div id="app" class="shell hidden">
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-mark">SI</div>
+                <div><b>Sales Insights</b><small>BUSINESS ANALYTICS</small></div>
+            </div>
+            <div class="nav-section">WORKSPACE</div><button class="nav active" data-page="dashboard">◈
+                Overview</button><button class="nav" data-page="orders">▤ Orders</button><button class="nav"
+                data-page="products">▦ Products</button><button class="nav" data-page="inventory">▣ Inventory</button>
+            <div class="nav-section">DIRECTORY</div><button class="nav" data-page="customers">♙
+                Customers</button><button class="nav" data-page="employees">♧ Employees</button><button class="nav"
+                data-page="suppliers">⇄ Suppliers</button><button class="nav" data-page="categories">▧
+                Categories</button><button class="nav" data-page="shippers">⇢ Shippers</button>
+            <div class="nav-section">OPERATIONS</div><button class="nav" data-page="payments">◉ Payments</button><button
+                class="nav" data-page="purchases">↥ Purchases</button><button class="nav" data-page="expenses">◌
+                Expenses</button><button class="nav" data-page="returns">↩ Returns</button><button class="nav"
+                data-page="targets">◎ Sales targets</button><button class="nav" data-page="interactions">✉ Customer
+                interactions</button>
+            <div class="nav-section">INSIGHTS</div><button class="nav" data-page="reports">▥ Reports</button><button
+                class="nav" data-page="activity">◷ Activity & history</button>
+            <div class="sidebar-bottom">
+                <div id="adminName">Administrator</div><button id="logout" class="ghost full">Sign out</button>
+            </div>
+        </aside>
+        <main class="main">
+            <header class="topbar">
+                <div><span class="eyebrow" id="crumb">WORKSPACE / OVERVIEW</span>
+                    <h1 id="pageTitle">Business overview</h1>
+                </div>
+                <div class="top-actions"><span class="live">● Connected</span><button id="refresh"
+                        class="ghost">Refresh</button></div>
+            </header>
+            <section class="content">
+                <div id="alert" class="error"></div>
+                <section id="dashboardPage">
+                    <div class="intro">
+                        <div>
+                            <h2>Performance overview</h2>
+                            <p class="muted">Sales, inventory and business performance in one place.</p>
+                        </div>
+                        <div class="date-filter"><label>From<input id="dashFrom" type="date"></label><label>To<input
+                                    id="dashTo" type="date"></label><button id="applyDash"
+                                class="primary">Apply</button></div>
+                    </div>
+                    <div class="kpis">
+                        <article><small>Revenue</small><strong id="revenue">—</strong></article>
+                        <article><small>Orders</small><strong id="ordersCount">—</strong></article>
+                        <article><small>Customers</small><strong id="customersCount">—</strong></article>
+                        <article><small>Products</small><strong id="productsCount">—</strong></article>
+                        <article><small>Estimated profit after expenses</small><strong id="profit">—</strong></article>
+                        <article><small>Pending / processing</small><strong id="pending">—</strong></article>
+                    </div>
+                    <div class="charts">
+                        <article class="panel">
+                            <h3>Revenue trend</h3><canvas id="salesChart"></canvas>
+                        </article>
+                        <article class="panel">
+                            <h3>Revenue by category</h3><canvas id="categoryChart"></canvas>
+                        </article>
+                    </div>
+                    <div class="twocol">
+                        <article class="panel">
+                            <h3>Recent orders</h3>
+                            <div class="table-scroll">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>#</th>
+                                            <th>Customer</th>
+                                            <th>Date</th>
+                                            <th>Status</th>
+                                            <th>Total</th>
+                                            <th>Invoice</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="recentOrders"></tbody>
+                                </table>
+                            </div>
+                        </article>
+                        <article class="panel">
+                            <h3>Reorder alerts</h3>
+                            <div id="lowStock"></div>
+                        </article>
+                    </div>
+                    <article class="panel">
+                        <h3>Best sellers</h3>
+                        <div id="topProducts"></div>
+                    </article>
+                </section>
+                <section id="modulePage" class="hidden">
+                    <div class="toolbar">
+                        <div>
+                            <h2 id="moduleTitle"></h2>
+                            <p class="muted" id="moduleSubtitle"></p>
+                        </div>
+                        <div><input id="moduleSearch" placeholder="Search / filter"><button id="exportBtn"
+                                class="ghost">Export CSV</button><button id="addBtn" class="primary">Add record</button>
+                        </div>
+                    </div>
+                    <div class="panel table-scroll">
+                        <table>
+                            <thead id="moduleHead"></thead>
+                            <tbody id="moduleBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="muted" id="recordCount"></div>
+                </section>
+                <section id="reportsPage" class="hidden">
+                    <div class="toolbar">
+                        <div>
+                            <h2>Sales reports</h2>
+                            <p class="muted">Sales and estimated gross profit by date range.</p>
+                        </div>
+                        <div class="date-filter"><label>From<input id="reportFrom" type="date"></label><label>To<input
+                                    id="reportTo" type="date"></label><button id="loadReport"
+                                class="primary">Apply</button><button id="reportExport" class="ghost">CSV</button></div>
+                    </div>
+                    <div class="kpis">
+                        <article><small>Revenue</small><strong id="reportRevenue">—</strong></article>
+                        <article><small>Units sold</small><strong id="reportUnits">—</strong></article>
+                        <article><small>Transactions</small><strong id="reportTransactions">—</strong></article>
+                        <article><small>Estimated profit</small><strong id="reportProfit">—</strong></article>
+                    </div>
+                    <div class="panel table-scroll">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Order</th>
+                                    <th>Date</th>
+                                    <th>Customer</th>
+                                    <th>Product</th>
+                                    <th>Qty</th>
+                                    <th>Revenue</th>
+                                    <th>Profit</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reportBody"></tbody>
+                        </table>
+                    </div>
+                </section>
+                <section id="activityPage" class="hidden">
+                    <div class="toolbar">
+                        <div>
+                            <h2>Activity & status history</h2>
+                            <p class="muted">Audit history retention: 30 days. Business records are not automatically
+                                deleted.</p>
+                        </div><button id="refreshActivity" class="ghost">Refresh</button>
+                    </div>
+                    <div class="panel">
+                        <h3>Manual history deletion</h3>
+                        <div class="date-filter"><label>From<input id="historyFrom" type="date"></label><label>To<input
+                                    id="historyTo" type="date"></label><label>Type<select id="historyKind">
+                                    <option value="both">Both histories</option>
+                                    <option value="activity">Activity logs</option>
+                                    <option value="status">Order status history</option>
+                                </select></label><button id="deleteHistory" class="danger">Delete selected
+                                history</button></div>
+                    </div>
+                    <div class="panel table-scroll">
+                        <h3>Activity log</h3>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Action</th>
+                                    <th>Entity</th>
+                                    <th>ID</th>
+                                    <th>Details</th>
+                                </tr>
+                            </thead>
+                            <tbody id="activityBody"></tbody>
+                        </table>
+                    </div>
+                    <div class="panel table-scroll">
+                        <h3>Order status history</h3>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Order</th>
+                                    <th>Previous</th>
+                                    <th>New</th>
+                                    <th>Notes</th>
+                                </tr>
+                            </thead>
+                            <tbody id="statusBody"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </section>
+        </main>
+    </div>
+    <div id="modal" class="modal hidden">
+        <form id="modalForm" class="modal-card">
+            <div class="modal-head">
+                <h2 id="modalTitle">Add record</h2><button type="button" class="ghost" id="modalClose">×</button>
+            </div>
+            <div id="modalFields"></div>
+            <div class="modal-actions"><button type="button" id="modalCancel" class="ghost">Cancel</button><button
+                    class="primary">Save</button></div>
+        </form>
+    </div>
+    <div id="toast"></div>
+    <script src="app.js"></script>
+</body>
+
+</html>
