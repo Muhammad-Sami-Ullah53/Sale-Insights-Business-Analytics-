@@ -952,4 +952,64 @@ $('#recentOrders').addEventListener('click', e => {
     const b = e.target.closest('[data-invoice]');
     if (b) window.open('/api/orders/' + b.dataset.invoice + '/invoice', '_blank')
 });
+
+// Appearance and responsive navigation (presentation only; business logic remains unchanged).
+const dashboardThemes = [
+    'midnight', 'sea', 'minimal', 'flat', 'glass', 'neo', 'brutal', 'bento', 'skeuo'
+];
+
+function applyDashboardTheme(theme) {
+    const selected = dashboardThemes.includes(theme) ? theme : 'midnight';
+    document.body.dataset.theme = selected;
+    const picker = $('#themeSelect');
+    if (picker) picker.value = selected;
+    try {
+        localStorage.setItem('salesInsightsTheme', selected);
+    } catch (e) {
+        // Theme still applies for this session when browser storage is unavailable.
+    }
+}
+
+function initAppearance() {
+    let savedTheme = 'midnight';
+    try {
+        savedTheme = localStorage.getItem('salesInsightsTheme') || 'midnight';
+    } catch (e) {}
+    applyDashboardTheme(savedTheme);
+
+    const picker = $('#themeSelect');
+    if (picker) {
+        picker.addEventListener('change', e => applyDashboardTheme(e.target.value));
+    }
+
+    const menuButton = $('#mobileMenuToggle');
+    const sidebar = $('.sidebar');
+    if (menuButton && sidebar) {
+        menuButton.addEventListener('click', () => {
+            const isOpen = sidebar.classList.toggle('mobile-open');
+            menuButton.setAttribute('aria-expanded', String(isOpen));
+            menuButton.setAttribute('aria-label', isOpen ? 'Close navigation' : 'Open navigation');
+            menuButton.textContent = isOpen ? '×' : '☰';
+        });
+
+        $$('.nav').forEach(button => button.addEventListener('click', () => {
+            sidebar.classList.remove('mobile-open');
+            menuButton.setAttribute('aria-expanded', 'false');
+            menuButton.setAttribute('aria-label', 'Open navigation');
+            menuButton.textContent = '☰';
+        }));
+
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+                sidebar.classList.remove('mobile-open');
+                menuButton.setAttribute('aria-expanded', 'false');
+                menuButton.setAttribute('aria-label', 'Open navigation');
+                menuButton.textContent = '☰';
+            }
+        });
+    }
+}
+
+initAppearance();
+
 checkLogin().catch(e => $('#loginError').textContent = e.message);

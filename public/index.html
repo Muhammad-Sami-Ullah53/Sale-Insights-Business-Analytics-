@@ -47,10 +47,26 @@
         </aside>
         <main class="main">
             <header class="topbar">
-                <div><span class="eyebrow" id="crumb">WORKSPACE / OVERVIEW</span>
-                    <h1 id="pageTitle">Business overview</h1>
+                <div class="topbar-heading">
+                    <button type="button" id="mobileMenuToggle" class="mobile-menu-toggle ghost" aria-label="Open navigation" aria-expanded="false">☰</button>
+                    <div><span class="eyebrow" id="crumb">WORKSPACE / OVERVIEW</span>
+                    <h1 id="pageTitle">Business overview</h1></div>
                 </div>
-                <div class="top-actions"><span class="live">● Connected</span><button id="refresh"
+                <div class="top-actions">
+                    <label class="theme-picker" for="themeSelect"><span aria-hidden="true">✦</span><span class="theme-label">Appearance</span>
+                        <select id="themeSelect" aria-label="Choose dashboard theme">
+                            <option value="midnight">Midnight Ember · Black / Orange</option>
+                            <option value="sea">Sea Glass · White / Sea Green</option>
+                            <option value="minimal">Minimalism · White / Charcoal</option>
+                            <option value="flat">Flat Design · Blue / Coral</option>
+                            <option value="glass">Glassmorphism · Indigo / Cyan</option>
+                            <option value="neo">Neumorphism · Soft Grey</option>
+                            <option value="brutal">Brutalism · Yellow / Black</option>
+                            <option value="bento">Bento Grid · Navy / Violet</option>
+                            <option value="skeuo">Skeuomorphism · Cream / Brown</option>
+                        </select>
+                    </label>
+                    <span class="live">● Connected</span><button id="refresh"
                         class="ghost">Refresh</button></div>
             </header>
             <section class="content">
