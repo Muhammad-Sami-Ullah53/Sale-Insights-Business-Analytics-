@@ -1,11 +1,12 @@
-
-
-
-
-
+// Railway-ready backend: localhost backend functionality + Railway MySQL configuration.
+// Save as server.railway.js and use it as the Railway start file.
+// Required Railway variables: MYSQLHOST, MYSQLPORT, MYSQLUSER, MYSQLPASSWORD,
+// MYSQLDATABASE (or DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME),
+// plus SESSION_SECRET and PORT.
 
 
 require('dotenv').config();
+const crypto = require('crypto');
 const express = require('express'),
     mysql = require('mysql2/promise'),
     session = require('express-session'),
@@ -18,10 +19,10 @@ app.use(express.json({
     limit: '1mb'
 }));
 
-
-
 const isProduction = process.env.NODE_ENV === 'production';
 
+// Railway MySQL variables are preferred in production. DB_* variables are
+// also supported so the same file can run with a manually configured database.
 const dbConfig = {
     host: process.env.DB_HOST || process.env.MYSQLHOST || (isProduction ? undefined : 'localhost'),
     port: Number(process.env.DB_PORT || process.env.MYSQLPORT || 3306),
@@ -36,13 +37,13 @@ const dbConfig = {
 };
 
 if (!dbConfig.host || !dbConfig.user || !dbConfig.database) {
-    throw new Error('Database configuration missing. Check Railway DB environment variables.');
+    throw new Error('Database configuration missing. Check Railway MySQL environment variables.');
 }
 
 const pool = mysql.createPool(dbConfig);
 
+// Required behind Railway's HTTPS reverse proxy for secure session cookies.
 app.set('trust proxy', 1);
-
 app.use(session({
     secret: process.env.SESSION_SECRET || 'change-this-before-use',
     resave: false,
@@ -55,7 +56,16 @@ app.use(session({
     }
 }));
 const publicDir = path.join(__dirname, 'public');
-app.use(express.static(publicDir));
+if (fs.existsSync(publicDir)) {
+    app.use(express.static(publicDir));
+} else {
+    // The supplied project may place the three browser files beside server.js.
+    // Serve only the intended frontend assets; never expose backend source or .env.
+    app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+    app.get('/index.html', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+    app.get('/styles.css', (req, res) => res.sendFile(path.join(__dirname, 'styles.css')));
+    app.get('/app.js', (req, res) => res.sendFile(path.join(__dirname, 'app.js')));
+}
 const logs = async (a, e, id, d = '') => {
     try {
         await pool.query('INSERT INTO ActivityLogs(ActionType,EntityName,EntityID,Details) VALUES(?,?,?,?)', [a, e, id || null, String(d).slice(0, 255)])
@@ -69,6 +79,45 @@ const wrap = f => (req, res, next) => Promise.resolve(f(req, res, next)).catch(n
     });
 const positive = v => Number.isInteger(Number(v)) && Number(v) > 0,
     money = v => Number.isFinite(Number(v)) && Number(v) >= 0;
+
+// Authenticated, server-originated live event stream. Events are emitted only
+// by successful handlers below, after their SQL transaction has committed.
+const liveClients = new Set();
+const emittedEventIds = new Map();
+let liveEventSequence = 0;
+function publishBusinessEvent(type, detail = {}) {
+    const allowed = new Set([
+        'order:created', 'order:status', 'shipment:dispatched', 'shipment:delivered',
+        'inventory:stock-in', 'inventory:stock-out', 'inventory:low-stock', 'return:restocked',
+        'sales:recorded', 'customer:created', 'customer:updated', 'customer:order',
+        'supplier:created', 'supplier:updated', 'employee:created', 'employee:updated',
+        'purchase:created', 'purchase:received', 'invoice:generated', 'product:created'
+    ]);
+    if (!allowed.has(type)) return;
+    const id = `${Date.now()}-${++liveEventSequence}`;
+    const safe = {
+        eventId: id, type, occurredAt: new Date().toISOString(),
+        entityId: Number.isFinite(Number(detail.entityId)) ? Number(detail.entityId) : null,
+        relatedId: Number.isFinite(Number(detail.relatedId)) ? Number(detail.relatedId) : null,
+        status: typeof detail.status === 'string' ? detail.status.slice(0, 32) : null,
+        direction: detail.direction === 'IN' || detail.direction === 'OUT' ? detail.direction : null,
+        quantity: Number.isFinite(Number(detail.quantity)) ? Number(detail.quantity) : null,
+        stock: Number.isFinite(Number(detail.stock)) ? Number(detail.stock) : null,
+        reorderLevel: Number.isFinite(Number(detail.reorderLevel)) ? Number(detail.reorderLevel) : null,
+        label: typeof detail.label === 'string' ? detail.label.slice(0, 80) : null
+    };
+    if (emittedEventIds.has(id)) return;
+    emittedEventIds.set(id, Date.now());
+    if (emittedEventIds.size > 1000) {
+        const cutoff = Date.now() - 10 * 60 * 1000;
+        for (const [key, time] of emittedEventIds) if (time < cutoff) emittedEventIds.delete(key);
+    }
+    const frame = `id: ${id}\nevent: business\ndata: ${JSON.stringify(safe)}\n\n`;
+    for (const client of liveClients) {
+        if (client.adminId === client.req.session?.admin?.id && !client.res.destroyed) client.res.write(frame);
+    }
+}
+
 app.get('/api/health', wrap(async (req, res) => {
     await pool.query('SELECT 1');
     res.json({
@@ -99,7 +148,11 @@ app.post('/api/auth/login', wrap(async (req, res) => {
         [String(username).trim()]
     );
 
-    if (!u || !u.IsActive || String(password) !== u.PasswordHash)
+    const storedPassword = String(u?.PasswordHash ?? '');
+    const storedBuffer = Buffer.from(storedPassword);
+    const suppliedBuffer = Buffer.from(String(password));
+    const passwordMatches = /^\$2[aby]\$/.test(storedPassword) ? await bcrypt.compare(String(password), storedPassword) : (storedBuffer.length === suppliedBuffer.length && crypto.timingSafeEqual(storedBuffer, suppliedBuffer));
+    if (!u || !u.IsActive || !passwordMatches)
         return res.status(401).json({
             error: 'Invalid credentials.'
         });
@@ -122,18 +175,37 @@ app.post('/api/auth/logout', (req, res) => req.session.destroy(err => err ? res.
     message: 'Logged out'
 })));
 app.use('/api', (req, res, next) => req.path.startsWith('/auth/') || req.path === '/auth/me' || req.path === '/health' ? next() : auth(req, res, next));
+app.get('/api/events', auth, (req, res) => {
+    res.status(200);
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders?.();
+    res.write(`event: ready\ndata: ${JSON.stringify({ connected: true, at: new Date().toISOString() })}\n\n`);
+    const client = { res, req, adminId: req.session.admin.id };
+    liveClients.add(client);
+    let closed = false;
+    const cleanup = () => { if (closed) return; closed = true; clearInterval(heartbeat); liveClients.delete(client); };
+    const heartbeat = setInterval(() => {
+        if (res.destroyed) return cleanup();
+        req.session.reload(error => {
+            if (error || !req.session?.admin || req.session.admin.id !== client.adminId) { res.end(); cleanup(); return; }
+            if (!res.destroyed) res.write(': heartbeat\n\n');
+        });
+    }, 25000);
+    req.on('close', cleanup);
+});
+app.get('/api/live-state', auth, wrap(async (req, res) => {
+    const [orders] = await pool.query("SELECT OrderID,OrderStatus,ShippedDate FROM Orders ORDER BY OrderID DESC LIMIT 8");
+    const [shipments] = await pool.query("SELECT OrderID,OrderStatus,ShippedDate FROM Orders WHERE OrderStatus IN ('Shipped','Delivered') ORDER BY OrderID DESC LIMIT 8");
+    const [lowStock] = await pool.query('SELECT ProductID,ProductName,StockQuantity,ReorderLevel FROM Products WHERE IsActive=1 AND StockQuantity<=ReorderLevel ORDER BY StockQuantity LIMIT 12');
+    const [inventory] = await pool.query('SELECT COUNT(*) productCount,COALESCE(SUM(StockQuantity),0) units FROM Products WHERE IsActive=1');
+    res.json({ orders, shipments, lowStock, inventory: inventory[0] || { productCount: 0, units: 0 }, snapshotAt: new Date().toISOString() });
+}));
+
 app.get('/api/lookups', wrap(async (req, res) => {
     const [categories] = await pool.query('SELECT CategoryID,CategoryName FROM Categories ORDER BY CategoryName');
     const [suppliers] = await pool.query('SELECT SupplierID,CompanyName FROM Suppliers ORDER BY CompanyName');
     const [customers] = await pool.query("SELECT CustomerID,CONCAT(FirstName,' ',LastName) CustomerName FROM Customers ORDER BY FirstName");
-   const [employees] = await pool.query(`
-    SELECT
-        EmployeeID,
-        CONCAT(FirstName, ' ', LastName) AS EmployeeName
-    FROM Employees
-    WHERE IsActive = 1
-    ORDER BY FirstName
-`);
+    const [employees] = await pool.query("SELECT EmployeeID,CONCAT(FirstName,' ',LastName) EmployeeName FROM Employees WHERE IsActive=1 ORDER BY FirstName");
     const [shippers] = await pool.query('SELECT ShipperID,CompanyName FROM Shippers ORDER BY CompanyName');
     const [products] = await pool.query('SELECT ProductID,ProductName,UnitPrice,CostPrice,StockQuantity FROM Products WHERE IsActive=1 ORDER BY ProductName');
     const [paymentMethods] = await pool.query('SELECT PaymentMethodID,MethodName FROM PaymentMethods WHERE IsActive=1 ORDER BY MethodName');
@@ -207,6 +279,8 @@ for (const [k, m] of Object.entries(modules)) {
         const vals = m.f.map(x => b[x] ?? null);
         const [r] = await pool.query(`INSERT INTO ${m.t}(${m.f.join(',')}) VALUES(${m.f.map(() => '?').join(',')})`, vals);
         await logs('Created', m.t, r.insertId);
+        const eventType = k === 'customers' ? 'customer:created' : k === 'suppliers' ? 'supplier:created' : k === 'employees' ? 'employee:created' : null;
+        if (eventType) publishBusinessEvent(eventType, { entityId: r.insertId });
         res.status(201).json({
             id: r.insertId
         })
@@ -221,6 +295,8 @@ for (const [k, m] of Object.entries(modules)) {
             error: 'Not found'
         });
         await logs('Updated', m.t, req.params.id);
+        const eventType = k === 'customers' ? 'customer:updated' : k === 'suppliers' ? 'supplier:updated' : k === 'employees' ? 'employee:updated' : null;
+        if (eventType) publishBusinessEvent(eventType, { entityId: req.params.id });
         res.json({
             message: 'Updated'
         })
@@ -259,6 +335,9 @@ app.post('/api/products', wrap(async (req, res) => {
         if (Number(b.StockQuantity) > 0) await conn.query("INSERT INTO StockMovements(ProductID,MovementType,Quantity,ReferenceType,Notes) VALUES(?,'IN',?,'OPENING','Opening inventory')", [r.insertId, b.StockQuantity]);
         await conn.commit();
         await logs('Created', 'Product', r.insertId);
+        publishBusinessEvent('product:created', { entityId: r.insertId, quantity: Number(b.StockQuantity), direction: Number(b.StockQuantity) > 0 ? 'IN' : null, stock: Number(b.StockQuantity), reorderLevel: Number(b.ReorderLevel || 10), label: b.ProductName });
+        if (Number(b.StockQuantity) > 0) publishBusinessEvent('inventory:stock-in', { entityId: r.insertId, quantity: Number(b.StockQuantity), direction: 'IN', stock: Number(b.StockQuantity), reorderLevel: Number(b.ReorderLevel || 10), label: b.ProductName });
+        if (Number(b.StockQuantity) <= Number(b.ReorderLevel || 10)) publishBusinessEvent('inventory:low-stock', { entityId: r.insertId, quantity: Number(b.StockQuantity), direction: 'IN', stock: Number(b.StockQuantity), reorderLevel: Number(b.ReorderLevel || 10), label: b.ProductName });
         res.status(201).json({
             id: r.insertId
         })
@@ -308,7 +387,7 @@ app.post('/api/inventory/adjust', wrap(async (req, res) => {
         await conn.beginTransaction();
         const [
             [p]
-        ] = await conn.query('SELECT StockQuantity FROM Products WHERE ProductID=? FOR UPDATE', [ProductID]);
+        ] = await conn.query('SELECT StockQuantity,ReorderLevel,ProductName FROM Products WHERE ProductID=? FOR UPDATE', [ProductID]);
         if (!p) throw Error('Product not found');
         const n = p.StockQuantity + Number(Quantity);
         if (n < 0) throw Error('Stock cannot become negative');
@@ -316,6 +395,9 @@ app.post('/api/inventory/adjust', wrap(async (req, res) => {
         await conn.query('INSERT INTO StockMovements(ProductID,MovementType,Quantity,ReferenceType,Notes) VALUES(?,?,?,?,?)', [ProductID, Quantity > 0 ? 'IN' : 'OUT', Math.abs(Quantity), 'MANUAL', Notes || 'Manual adjustment']);
         await conn.commit();
         await logs('Stock adjusted', 'Product', ProductID, Quantity + ' ' + (Notes || ''));
+        const direction = Number(Quantity) > 0 ? 'IN' : 'OUT';
+        publishBusinessEvent(direction === 'IN' ? 'inventory:stock-in' : 'inventory:stock-out', { entityId: ProductID, quantity: Math.abs(Number(Quantity)), direction, stock: n, reorderLevel: Number(p.ReorderLevel || 0), label: p.ProductName });
+        if (n <= Number(p.ReorderLevel || 0)) publishBusinessEvent('inventory:low-stock', { entityId: ProductID, quantity: Math.abs(Number(Quantity)), direction, stock: n, reorderLevel: Number(p.ReorderLevel || 0), label: p.ProductName });
         res.json({
             StockQuantity: n
         })
@@ -377,6 +459,14 @@ app.post('/api/orders', wrap(async (req, res) => {
         await conn.query("INSERT INTO OrderStatusHistory(OrderID,PreviousStatus,NewStatus,ChangedBy,Notes) VALUES(?,NULL,'Delivered',?,'Order created')", [id, b.EmployeeID]);
         await conn.commit();
         await logs('Created', 'Order', id);
+        publishBusinessEvent('order:created', { entityId: id, relatedId: b.CustomerID, status: 'Delivered' });
+        publishBusinessEvent('customer:order', { entityId: b.CustomerID, relatedId: id, status: 'Delivered' });
+        publishBusinessEvent('sales:recorded', { entityId: id, status: 'Delivered' });
+        for (const [productId, movedQty] of Object.entries(merged)) {
+            const [[stock]] = await pool.query('SELECT ProductName,StockQuantity,ReorderLevel FROM Products WHERE ProductID=?', [productId]);
+            publishBusinessEvent('inventory:stock-out', { entityId: productId, relatedId: id, quantity: movedQty, direction: 'OUT', stock: stock?.StockQuantity, reorderLevel: stock?.ReorderLevel, label: stock?.ProductName });
+            if (stock && Number(stock.StockQuantity) <= Number(stock.ReorderLevel)) publishBusinessEvent('inventory:low-stock', { entityId: productId, relatedId: id, quantity: movedQty, direction: 'OUT', stock: stock.StockQuantity, reorderLevel: stock.ReorderLevel, label: stock.ProductName });
+        }
         res.status(201).json({
             OrderID: id
         })
@@ -414,6 +504,16 @@ app.patch('/api/orders/:id/status', wrap(async (req, res) => {
         await conn.query('INSERT INTO OrderStatusHistory(OrderID,PreviousStatus,NewStatus,ChangedBy,Notes) VALUES(?,?,?,?,?)', [req.params.id, o.OrderStatus, status, o.EmployeeID, 'Status changed']);
         await conn.commit();
         await logs('Status changed', 'Order', req.params.id, status);
+        publishBusinessEvent('order:status', { entityId: req.params.id, status });
+        if (status === 'Shipped' && o.OrderStatus !== 'Shipped') publishBusinessEvent('shipment:dispatched', { entityId: req.params.id, status });
+        if (status === 'Delivered' && o.OrderStatus !== 'Delivered') publishBusinessEvent('shipment:delivered', { entityId: req.params.id, status });
+        if (status === 'Cancelled' && o.OrderStatus !== 'Cancelled') {
+            const [restocked] = await pool.query('SELECT d.ProductID,d.Quantity,p.ProductName,p.StockQuantity,p.ReorderLevel FROM OrderDetails d JOIN Products p USING(ProductID) WHERE d.OrderID=?', [req.params.id]);
+            for (const item of restocked) {
+                publishBusinessEvent('inventory:stock-in', { entityId: item.ProductID, relatedId: req.params.id, quantity: item.Quantity, direction: 'IN', stock: item.StockQuantity, reorderLevel: item.ReorderLevel, label: item.ProductName });
+                if (Number(item.StockQuantity) <= Number(item.ReorderLevel)) publishBusinessEvent('inventory:low-stock', { entityId: item.ProductID, relatedId: req.params.id, quantity: item.Quantity, direction: 'IN', stock: item.StockQuantity, reorderLevel: item.ReorderLevel, label: item.ProductName });
+            }
+        }
         res.json({
             message: 'Status updated'
         })
@@ -460,6 +560,7 @@ app.post('/api/purchases', wrap(async (req, res) => {
         }
         await conn.commit();
         await logs('Created', 'PurchaseOrder', p.insertId);
+        publishBusinessEvent('purchase:created', { entityId: p.insertId });
         res.status(201).json({
             id: p.insertId
         })
@@ -475,6 +576,7 @@ app.post('/api/purchases', wrap(async (req, res) => {
 app.post('/api/purchases/:id/receive', wrap(async (req, res) => {
     const b = req.body || {},
         items = Array.isArray(b.items) ? b.items : [];
+    const receivedEvents = [];
     const conn = await pool.getConnection();
     try {
         await conn.beginTransaction();
@@ -491,7 +593,8 @@ app.post('/api/purchases/:id/receive', wrap(async (req, res) => {
             if (!line || line.QuantityReceived + qty > line.QuantityOrdered) throw Error('Received quantity exceeds ordered quantity');
             await conn.query('UPDATE PurchaseOrderDetails SET QuantityReceived=QuantityReceived+? WHERE PurchaseOrderDetailID=?', [qty, x.PurchaseOrderDetailID]);
             await conn.query('UPDATE Products SET StockQuantity=StockQuantity+?,CostPrice=(SELECT UnitCost FROM PurchaseOrderDetails WHERE PurchaseOrderDetailID=?) WHERE ProductID=?', [qty, x.PurchaseOrderDetailID, line.ProductID]);
-            await conn.query("INSERT INTO StockMovements(ProductID,MovementType,Quantity,ReferenceType,ReferenceID,Notes) VALUES(?,'IN',?,'PURCHASE',?,'Purchase received')", [line.ProductID, qty, req.params.id])
+            await conn.query("INSERT INTO StockMovements(ProductID,MovementType,Quantity,ReferenceType,ReferenceID,Notes) VALUES(?,'IN',?,'PURCHASE',?,'Purchase received')", [line.ProductID, qty, req.params.id]);
+            receivedEvents.push({ productId: line.ProductID, quantity: qty })
         }
         const [
             [stats]
@@ -499,6 +602,12 @@ app.post('/api/purchases/:id/receive', wrap(async (req, res) => {
         await conn.query('UPDATE PurchaseOrders SET PurchaseStatus=?,ReceivedDate=IF(?=0,CURDATE(),ReceivedDate) WHERE PurchaseOrderID=?', [stats.orderedQty === stats.receivedQty ? 'Received' : 'Partial', stats.orderedQty - stats.receivedQty, req.params.id]);
         await conn.commit();
         await logs('Received', 'PurchaseOrder', req.params.id);
+        publishBusinessEvent('purchase:received', { entityId: req.params.id });
+        for (const item of receivedEvents) {
+            const [[stock]] = await pool.query('SELECT ProductName,StockQuantity,ReorderLevel FROM Products WHERE ProductID=?', [item.productId]);
+            publishBusinessEvent('inventory:stock-in', { entityId: item.productId, quantity: item.quantity, direction: 'IN', stock: stock?.StockQuantity, reorderLevel: stock?.ReorderLevel, label: stock?.ProductName });
+            if (stock && Number(stock.StockQuantity) <= Number(stock.ReorderLevel)) publishBusinessEvent('inventory:low-stock', { entityId: item.productId, quantity: item.quantity, direction: 'IN', stock: stock.StockQuantity, reorderLevel: stock.ReorderLevel, label: stock.ProductName });
+        }
         res.json({
             message: 'Stock received'
         })
@@ -564,6 +673,9 @@ app.post('/api/returns', wrap(async (req, res) => {
         await conn.query('UPDATE SalesReturns SET RefundAmount=? WHERE ReturnID=?', [total, r.insertId]);
         await conn.commit();
         await logs('Created', 'Return', r.insertId);
+        const [restocked] = await pool.query('SELECT d.ProductID,d.Quantity,p.ProductName,p.StockQuantity,p.ReorderLevel FROM ReturnDetails d JOIN Products p USING(ProductID) WHERE d.ReturnID=?', [r.insertId]);
+        for (const item of restocked) publishBusinessEvent('inventory:stock-in', { entityId: item.ProductID, relatedId: r.insertId, quantity: item.Quantity, direction: 'IN', stock: item.StockQuantity, reorderLevel: item.ReorderLevel, label: item.ProductName });
+        publishBusinessEvent('return:restocked', { entityId: r.insertId, relatedId: b.OrderID });
         res.status(201).json({
             id: r.insertId,
             refund: total
@@ -824,6 +936,7 @@ app.get('/api/orders/:id/invoice', wrap(async (req, res) => {
     doc.moveDown(4).text('Thank you for your business!', {
         align: 'center'
     });
+    doc.on('end', () => publishBusinessEvent('invoice:generated', { entityId: id }));
     doc.end()
 }));
 // Cleanup is safe: only audit and status-history records, never financial/business records.
@@ -842,13 +955,6 @@ app.use((err, req, res, next) => {
         error: process.env.NODE_ENV === 'production' ? 'Server error' : err.message || 'Unexpected error'
     })
 });
-
-// app.listen(PORT, async () => {
-//     console.log(`Sales Insights running at http://localhost:${PORT}`);
-//     await pruneHistory();
-//     setInterval(pruneHistory, 24 * 60 * 60 * 1000)
-// });
-
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
@@ -856,15 +962,30 @@ async function startServer() {
         await pool.query('SELECT 1');
         console.log('MySQL Database Connected Successfully!');
 
-        app.listen(PORT, '0.0.0.0', async () => {
+        const server = app.listen(PORT, '0.0.0.0', async () => {
             console.log(`Sales Insights running on port ${PORT}`);
             await pruneHistory();
             setInterval(pruneHistory, 24 * 60 * 60 * 1000);
         });
+
+        const shutdown = () => {
+            for (const client of liveClients) {
+                if (!client.res.destroyed) client.res.end();
+            }
+            server.close(() => {
+                pool.end().finally(() => process.exit(0));
+            });
+        };
+
+        process.on('SIGTERM', shutdown);
+        process.on('SIGINT', shutdown);
     } catch (error) {
         console.error('DATABASE CONNECTION FAILED:', error.message);
+        await pool.end().catch(() => {});
         process.exit(1);
     }
 }
 
 startServer();
+process.on('SIGTERM', () => { for (const client of liveClients) client.res.end(); server.close(() => process.exit(0)); });
+process.on('SIGINT', () => { for (const client of liveClients) client.res.end(); server.close(() => process.exit(0)); });
