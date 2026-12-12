@@ -186,7 +186,7 @@
 //         if (m.r.some(x => !String(b[x] ?? '').trim())) return res.status(400).json({
 //             error: 'Required fields missing.'
 //         });
-//         const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? null), req.params.id]);
+//         const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? (x === 'IsActive' ? 1 : null)), req.params.id]);
 //         if (!r.affectedRows) return res.status(404).json({
 //             error: 'Not found'
 //         });
@@ -1038,7 +1038,7 @@ for (const [k, m] of Object.entries(modules)) {
         if (m.r.some(x => !String(b[x] ?? '').trim())) return res.status(400).json({
             error: 'Required fields missing.'
         });
-        const vals = m.f.map(x => b[x] ?? null);
+        const vals = m.f.map(x => b[x] ?? (x === 'IsActive' ? 1 : null));
         const [r] = await pool.query(`INSERT INTO ${m.t}(${m.f.join(',')}) VALUES(${m.f.map(() => '?').join(',')})`, vals);
         await logs('Created', m.t, r.insertId);
         res.status(201).json({
@@ -1050,7 +1050,7 @@ for (const [k, m] of Object.entries(modules)) {
         if (m.r.some(x => !String(b[x] ?? '').trim())) return res.status(400).json({
             error: 'Required fields missing.'
         });
-        const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? null), req.params.id]);
+        const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? (x === 'IsActive' ? 1 : null)), req.params.id]);
         if (!r.affectedRows) return res.status(404).json({
             error: 'Not found'
         });
