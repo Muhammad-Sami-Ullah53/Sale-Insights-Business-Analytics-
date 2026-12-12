@@ -1687,19 +1687,14 @@ const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
     try {
-        // Verify Railway MySQL connection before starting.
         await pool.query('SELECT 1');
-
         console.log('MySQL Database Connected Successfully!');
 
-        app.listen(PORT, async () => {
+        app.listen(PORT, '0.0.0.0', async () => {
             console.log(`Sales Insights running on port ${PORT}`);
-
             await pruneHistory();
-
             setInterval(pruneHistory, 24 * 60 * 60 * 1000);
         });
-
     } catch (error) {
         console.error('DATABASE CONNECTION FAILED:', error.message);
         process.exit(1);
