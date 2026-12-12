@@ -172,27 +172,34 @@ async function checkLogin() {
     if (d.authenticated) {
         $('#login').classList.add('hidden');
         $('#app').classList.remove('hidden');
+        $('#worldDock')?.classList.remove('hidden');
         $('#adminName').textContent = d.admin.name;
-        await initApp()
+        await initApp();
+        startLiveBusinessEvents();
     } else {
         $('#login').classList.remove('hidden');
-        $('#app').classList.add('hidden')
+        $('#app').classList.add('hidden');
     }
 }
 $('#loginForm').addEventListener('submit', async e => {
     e.preventDefault();
     $('#loginError').textContent = '';
+    const submit = e.target.querySelector('button[type="submit"],button:not([type])');
+    if (submit) submit.disabled = true;
     try {
         await api('/api/auth/login', {
             method: 'POST',
             body: JSON.stringify(Object.fromEntries(new FormData(e.target)))
         });
-        await checkLogin()
+        await checkLogin();
     } catch (err) {
-        $('#loginError').textContent = err.message
+        $('#loginError').textContent = err.message;
+    } finally {
+        if (submit) submit.disabled = false;
     }
 });
 $('#logout').onclick = async () => {
+    if (window.liveBusinessStream) window.liveBusinessStream.close();
     await api('/api/auth/logout', {
         method: 'POST'
     });
@@ -1008,6 +1015,170 @@ function initAppearance() {
             }
         });
     }
+}
+
+
+// Lightweight 2D business movement. Animations are started only by confirmed SSE events.
+(() => {
+    const dock = $('#worldDock');
+    const movingIcon = $('#opsMovingIcon');
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
+    let paused = false;
+    const iconMarkup = name => `<svg focusable="false" aria-hidden="true"><use href="#icon-${name}"></use></svg>`;
+    const stop = id => document.getElementById(id)?.classList.add('is-active');
+    const clearStops = () => document.querySelectorAll('.ops-stop.is-active').forEach(node => node.classList.remove('is-active'));
+
+    const pendingMoves = [];
+    let moveInProgress = false;
+    let finishTimer = null;
+    let currentFinish = null;
+    let currentStartedAt = 0;
+    let currentRemaining = 0;
+
+    function runNextMove() {
+        if (moveInProgress || paused || !pendingMoves.length || !dock || !movingIcon) return;
+        const job = pendingMoves.shift();
+        moveInProgress = true;
+        dock.classList.remove('hidden', 'world-minimized');
+        clearStops();
+        job.activeStops.forEach(stop);
+        $('#worldEventTitle').textContent = job.title;
+        $('#worldEventDetail').textContent = job.detail;
+        movingIcon.innerHTML = iconMarkup(job.icon);
+        movingIcon.className = `ops-moving-icon ${job.routeClass}`;
+        movingIcon.style.animation = '';
+        movingIcon.hidden = false;
+        let finished = false;
+        const finish = () => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(finishTimer);
+            movingIcon.onanimationend = null;
+            movingIcon.classList.remove(job.routeClass);
+            movingIcon.classList.add('motion-arrived');
+            moveInProgress = false;
+            currentFinish = null;
+            currentRemaining = 0;
+            runNextMove();
+        };
+        if (reducedMotion) {
+            movingIcon.classList.add('motion-static');
+            movingIcon.style.animation = 'none';
+            currentFinish = finish;
+            currentRemaining = 350;
+            currentStartedAt = performance.now();
+            finishTimer = setTimeout(finish, currentRemaining);
+            return;
+        }
+        movingIcon.onanimationend = finish;
+        const duration = job.routeClass === 'move-plane' ? 3300 :
+            job.routeClass === 'move-truck' ? 3100 :
+            job.routeClass.startsWith('move-forklift') ? 2900 :
+            job.routeClass === 'move-package' ? 2700 : 1900;
+        currentFinish = finish;
+        currentRemaining = duration + 250;
+        currentStartedAt = performance.now();
+        finishTimer = setTimeout(finish, currentRemaining);
+    }
+
+    function move(icon, routeClass, title, detail, activeStops = []) {
+        if (!dock || !movingIcon) return;
+        pendingMoves.push({ icon, routeClass, title, detail, activeStops });
+        if (pendingMoves.length > 25) pendingMoves.shift();
+        runNextMove();
+    }
+
+    window.businessWorld2D = {
+        trigger(event) {
+            if (!event || !event.type) return;
+            const id = event.entityId ? ` #${event.entityId}` : '';
+            const time = event.occurredAt ? new Date(event.occurredAt).toLocaleTimeString() : new Date().toLocaleTimeString();
+            const qty = event.quantity != null ? ` · ${Number(event.quantity).toLocaleString()} units` : '';
+            const label = event.label ? ` · ${event.label}` : '';
+            const detail = `${time}${label}${qty}`;
+            const type = event.type;
+
+            if (type === 'order:created') {
+                move('package', 'move-package', `New order${id} · recorded`, `${detail} · package added to the order flow`, ['opsOrder']);
+            } else if (type === 'order:status' && event.status === 'Processing') {
+                move('package', 'move-package', `Order${id} · processing`, `${detail} · order package moving to shipping`, ['opsOrder', 'opsShipping']);
+            } else if (type === 'shipment:dispatched') {
+                move('plane', 'move-plane', `Shipment${id} · dispatched`, `${detail} · illustrative route animation; not carrier or GPS tracking`, ['opsWarehouse', 'opsShipping']);
+            } else if (type === 'shipment:delivered') {
+                move('truck', 'move-truck', `Shipment${id} · delivered`, `${detail} · delivery status confirmed by the application`, ['opsShipping', 'opsDestination']);
+            } else if (type === 'inventory:stock-in' || type === 'product:created' || type === 'purchase:received' || type === 'return:restocked') {
+                move('forklift', 'move-forklift-in', 'Stock received · warehouse', `${detail} · stock-in event confirmed`, ['opsWarehouse']);
+            } else if (type === 'inventory:stock-out') {
+                move('forklift', 'move-forklift-out', 'Stock picked · warehouse', `${detail} · stock-out event confirmed`, ['opsWarehouse', 'opsShipping']);
+            } else if (type === 'inventory:low-stock') {
+                move('warehouse', 'move-alert', 'Low stock warning', `${detail} · check the product reorder level`, ['opsWarehouse']);
+            } else if (type === 'employee:created' || type === 'employee:updated') {
+                move('employee', 'move-record', 'Employee record updated', detail, ['opsWarehouse']);
+            } else if (type === 'customer:created' || type === 'customer:updated') {
+                move('employee', 'move-record', 'Customer record updated', detail, ['opsDestination']);
+            } else if (type === 'sales:recorded') {
+                move('package', 'move-package', `Sale${id} · confirmed`, `${detail} · transaction recorded`, ['opsOrder', 'opsShipping']);
+            } else if (type.startsWith('supplier:')) {
+                move('warehouse', 'move-record', 'Supplier record updated', detail, ['opsWarehouse']);
+            } else if (type === 'purchase:created') {
+                move('package', 'move-package', `Purchase${id} · created`, `${detail} · awaiting receipt confirmation`, ['opsOrder', 'opsWarehouse']);
+            } else if (type === 'invoice:generated') {
+                $('#worldEventTitle').textContent = `Invoice${id} · generated`;
+                $('#worldEventDetail').textContent = detail;
+                dock?.classList.remove('hidden', 'world-minimized');
+            }
+        },
+        syncSnapshot(snapshot) {
+            const count = snapshot?.inventory?.productCount || 0;
+            const units = Number(snapshot?.inventory?.units || 0).toLocaleString();
+            const status = $('#worldStatus');
+            if (status) status.textContent = `Live · ${count} products · ${units} units in stock`;
+        },
+        pause() {
+            paused = !paused;
+            document.body.classList.toggle('ops-motion-paused', paused);
+            $('#worldPause').textContent = paused ? '▶' : 'Ⅱ';
+            if (!paused) runNextMove();
+            $('#worldPause').setAttribute('aria-label', paused ? 'Resume movement' : 'Pause movement');
+        }
+    };
+
+    $('#worldPause')?.addEventListener('click', () => window.businessWorld2D.pause());
+    $('#worldMinimize')?.addEventListener('click', () => dock?.classList.toggle('world-minimized'));
+    $('#worldOpenNav')?.addEventListener('click', () => {
+        dock?.classList.remove('hidden', 'world-minimized');
+        dock?.scrollIntoView?.({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'nearest' });
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) document.body.classList.add('ops-tab-hidden');
+        else document.body.classList.remove('ops-tab-hidden');
+    });
+    window.addEventListener('beforeunload', () => window.liveBusinessStream?.close());
+})();
+
+let liveReconnectCount=0, liveRefreshTimer=null;
+function scheduleLiveRefresh(target){clearTimeout(liveRefreshTimer);liveRefreshTimer=setTimeout(()=>{if(target==='dashboard')dashboard();else if(target==='reports')loadReport();else loadModule(target);},220);}
+function startLiveBusinessEvents(){
+    if(!window.EventSource||window.liveBusinessStream)return;
+    const seenLiveEventIds=new Set();
+    const status=$('#worldStatus');
+    const connect=()=>{const stream=new EventSource('/api/events');window.liveBusinessStream=stream;
+        stream.addEventListener('ready',()=>{liveReconnectCount=0;if(status)status.textContent='Live · authenticated session';});
+        stream.addEventListener('business',async e=>{let event;try{event=JSON.parse(e.data);}catch{return;}if(!event.eventId||!event.type||seenLiveEventIds.has(event.eventId))return;seenLiveEventIds.add(event.eventId);if(seenLiveEventIds.size>500){const first=seenLiveEventIds.values().next().value;seenLiveEventIds.delete(first);}window.businessWorld2D?.trigger(event);if(event.type==='inventory:low-stock')toast(`Low stock warning${event.label?' · '+event.label:''}`);if(event.type.startsWith('inventory:')||event.type==='return:restocked')api('/api/live-state').then(snapshot=>window.businessWorld2D?.syncSnapshot(snapshot)).catch(()=>{});if(event.type==='shipment:dispatched')toast(`Shipment #${event.entityId} dispatch recorded · visual route simulation`);else if(event.type==='shipment:delivered')toast(`Shipment #${event.entityId} delivery status confirmed`);
+            if(page==='dashboard')scheduleLiveRefresh('dashboard');
+            else if(page==='inventory'&&(event.type.startsWith('inventory:')||event.type==='product:created'||event.type==='purchase:received'))scheduleLiveRefresh('inventory');
+            else if(page==='orders'&&(event.type.startsWith('order:')||event.type.startsWith('shipment:')))scheduleLiveRefresh('orders');
+            else if(page==='customers'&&event.type.startsWith('customer:'))scheduleLiveRefresh('customers');
+            else if(page==='suppliers'&&(event.type.startsWith('supplier:')||event.type.startsWith('purchase:')))scheduleLiveRefresh('suppliers');
+            else if(page==='employees'&&event.type.startsWith('employee:'))scheduleLiveRefresh('employees');
+            else if(page==='products'&&(event.type==='product:created'||event.type.startsWith('inventory:')))scheduleLiveRefresh('products');
+            else if(page==='purchases'&&event.type.startsWith('purchase:'))scheduleLiveRefresh('purchases');
+            else if(page==='reports'&&event.type==='sales:recorded')scheduleLiveRefresh('reports');
+        });
+        stream.onerror=()=>{liveReconnectCount++;if(status)status.textContent=`Reconnecting live feed… (${Math.min(liveReconnectCount,9)})`;};
+    };
+    connect();
+    api('/api/live-state').then(snapshot=>window.businessWorld2D?.syncSnapshot(snapshot)).catch(()=>{if(status)status.textContent='Live feed connected · snapshot unavailable';});
 }
 
 initAppearance();
