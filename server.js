@@ -186,7 +186,7 @@
 //         if (m.r.some(x => !String(b[x] ?? '').trim())) return res.status(400).json({
 //             error: 'Required fields missing.'
 //         });
-//         const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? null), req.params.id]);
+//         const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? (x === 'IsActive' ? 1 : null)), req.params.id]);
 //         if (!r.affectedRows) return res.status(404).json({
 //             error: 'Not found'
 //         });
@@ -967,7 +967,7 @@ app.get('/api/lookups', wrap(async (req, res) => {
     const [categories] = await pool.query('SELECT CategoryID,CategoryName FROM Categories ORDER BY CategoryName');
     const [suppliers] = await pool.query('SELECT SupplierID,CompanyName FROM Suppliers ORDER BY CompanyName');
     const [customers] = await pool.query("SELECT CustomerID,CONCAT(FirstName,' ',LastName) CustomerName FROM Customers ORDER BY FirstName");
-    const [employees] = await pool.query("SELECT EmployeeID,CONCAT(FirstName,' ',LastName) EmployeeName FROM Employees WHERE IsActive=1 ORDER BY FirstName");
+    const [employees] = await pool.query("SELECT EmployeeID,CONCAT(FirstName,' ',LastName) EmployeeName FROM Employees WHERE (IsActive=1 OR IsActive IS NULL) ORDER BY FirstName");
     const [shippers] = await pool.query('SELECT ShipperID,CompanyName FROM Shippers ORDER BY CompanyName');
     const [products] = await pool.query('SELECT ProductID,ProductName,UnitPrice,CostPrice,StockQuantity FROM Products WHERE IsActive=1 ORDER BY ProductName');
     const [paymentMethods] = await pool.query('SELECT PaymentMethodID,MethodName FROM PaymentMethods WHERE IsActive=1 ORDER BY MethodName');
@@ -1038,7 +1038,7 @@ for (const [k, m] of Object.entries(modules)) {
         if (m.r.some(x => !String(b[x] ?? '').trim())) return res.status(400).json({
             error: 'Required fields missing.'
         });
-        const vals = m.f.map(x => b[x] ?? null);
+        const vals = m.f.map(x => b[x] ?? (x === 'IsActive' ? 1 : null));
         const [r] = await pool.query(`INSERT INTO ${m.t}(${m.f.join(',')}) VALUES(${m.f.map(() => '?').join(',')})`, vals);
         await logs('Created', m.t, r.insertId);
         res.status(201).json({
@@ -1050,7 +1050,7 @@ for (const [k, m] of Object.entries(modules)) {
         if (m.r.some(x => !String(b[x] ?? '').trim())) return res.status(400).json({
             error: 'Required fields missing.'
         });
-        const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? null), req.params.id]);
+        const [r] = await pool.query(`UPDATE ${m.t} SET ${m.f.map(x => x + '=?').join(',')} WHERE ${m.id}=?`, [...m.f.map(x => b[x] ?? (x === 'IsActive' ? 1 : null)), req.params.id]);
         if (!r.affectedRows) return res.status(404).json({
             error: 'Not found'
         });
