@@ -967,7 +967,7 @@ app.get('/api/lookups', wrap(async (req, res) => {
     const [categories] = await pool.query('SELECT CategoryID,CategoryName FROM Categories ORDER BY CategoryName');
     const [suppliers] = await pool.query('SELECT SupplierID,CompanyName FROM Suppliers ORDER BY CompanyName');
     const [customers] = await pool.query("SELECT CustomerID,CONCAT(FirstName,' ',LastName) CustomerName FROM Customers ORDER BY FirstName");
-    const [employees] = await pool.query("SELECT EmployeeID,CONCAT(FirstName,' ',LastName) EmployeeName FROM Employees WHERE IsActive=1 ORDER BY FirstName");
+    const [employees] = await pool.query("SELECT EmployeeID,CONCAT(FirstName,' ',LastName) EmployeeName FROM Employees WHERE (IsActive=1 OR IsActive IS NULL) ORDER BY FirstName");
     const [shippers] = await pool.query('SELECT ShipperID,CompanyName FROM Shippers ORDER BY CompanyName');
     const [products] = await pool.query('SELECT ProductID,ProductName,UnitPrice,CostPrice,StockQuantity FROM Products WHERE IsActive=1 ORDER BY ProductName');
     const [paymentMethods] = await pool.query('SELECT PaymentMethodID,MethodName FROM PaymentMethods WHERE IsActive=1 ORDER BY MethodName');
