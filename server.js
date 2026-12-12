@@ -848,17 +848,42 @@ app.use(express.json({
 //     dateStrings: true
 // });
 
-const pool = mysql.createPool({
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'SalesManagementDB',
+// const pool = mysql.createPool({
+//     host: process.env.DB_HOST || 'localhost',
+//     port: Number(process.env.DB_PORT) || 3306,
+//     user: process.env.DB_USER || 'root',
+//     password: process.env.DB_PASSWORD || '',
+//     database: process.env.DB_NAME || 'SalesManagementDB',
+//     waitForConnections: true,
+//     connectionLimit: 10,
+//     decimalNumbers: true,
+//     dateStrings: true
+// });
+
+
+const isProduction = process.env.NODE_ENV === 'production';
+
+const dbConfig = {
+    host: process.env.DB_HOST || process.env.MYSQLHOST || (isProduction ? undefined : 'localhost'),
+    port: Number(process.env.DB_PORT || process.env.MYSQLPORT || 3306),
+    user: process.env.DB_USER || process.env.MYSQLUSER || (isProduction ? undefined : 'root'),
+    password: process.env.DB_PASSWORD ?? process.env.MYSQLPASSWORD ?? '',
+    database: process.env.DB_NAME || process.env.MYSQLDATABASE || (isProduction ? undefined : 'SalesManagementDB'),
     waitForConnections: true,
     connectionLimit: 10,
     decimalNumbers: true,
-    dateStrings: true
-});
+    dateStrings: true,
+    connectTimeout: 15000
+};
+
+if (!dbConfig.host || !dbConfig.user || !dbConfig.database) {
+    throw new Error('Database configuration missing. Check Railway DB environment variables.');
+}
+
+const pool = mysql.createPool(dbConfig);
+
+app.set('trust proxy', 1);
+
 app.use(session({
     secret: process.env.SESSION_SECRET || 'change-this-before-use',
     resave: false,
@@ -1652,8 +1677,33 @@ app.use((err, req, res, next) => {
     })
 });
 const PORT = Number(process.env.PORT) || 3000;
-app.listen(PORT, async () => {
-    console.log(`Sales Insights running at http://localhost:${PORT}`);
-    await pruneHistory();
-    setInterval(pruneHistory, 24 * 60 * 60 * 1000)
-});
+// app.listen(PORT, async () => {
+//     console.log(`Sales Insights running at http://localhost:${PORT}`);
+//     await pruneHistory();
+//     setInterval(pruneHistory, 24 * 60 * 60 * 1000)
+// });
+
+const PORT = Number(process.env.PORT) || 3000;
+
+async function startServer() {
+    try {
+        // Verify Railway MySQL connection before starting.
+        await pool.query('SELECT 1');
+
+        console.log('MySQL Database Connected Successfully!');
+
+        app.listen(PORT, async () => {
+            console.log(`Sales Insights running on port ${PORT}`);
+
+            await pruneHistory();
+
+            setInterval(pruneHistory, 24 * 60 * 60 * 1000);
+        });
+
+    } catch (error) {
+        console.error('DATABASE CONNECTION FAILED:', error.message);
+        process.exit(1);
+    }
+}
+
+startServer();
